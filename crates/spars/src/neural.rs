@@ -251,6 +251,9 @@ pub(crate) fn validate(m: &Model) -> Result<()> {
     {
         return Err(bad("vector row out of bounds"));
     }
+    if vectors.shape[0] > 0 && m.vector_keys.rows.is_empty() {
+        return Err(bad("missing vector keys"));
+    }
     let enc = |p: &Encoder| -> Result<usize> {
         let width = p.width;
         if width == 0 || width > 4096 {

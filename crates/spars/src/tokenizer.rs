@@ -37,6 +37,15 @@ impl Tokenizer {
             rules,
         };
         if let Some(patterns) = &v.matcher_patterns {
+            if patterns
+                .values()
+                .flatten()
+                .any(|pattern| pattern.is_empty())
+            {
+                return Err(crate::Error::Model(
+                    "empty tokenizer matcher pattern".into(),
+                ));
+            }
             tokenizer.matcher_patterns = patterns.clone();
             return Ok(tokenizer);
         }
@@ -279,3 +288,5 @@ impl Tokenizer {
         }
     }
 }
+#[cfg(test)]
+mod tests;

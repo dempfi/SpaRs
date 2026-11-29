@@ -7,18 +7,49 @@ pub(crate) struct Tensor {
     pub shape: Vec<usize>,
     pub data: Vec<f32>,
 }
+impl Tensor {
+    fn admit(format_version: u32, name: &str, shape: Vec<usize>, data: Vec<f32>) -> Result<Self> {
+        let empty_vectors = format_version == 2 && name == "vectors" && shape == [0, 0];
+        let len = shape.iter().try_fold(1usize, |n, &d| n.checked_mul(d));
+        if (shape.contains(&0) && !empty_vectors) || len != Some(data.len()) {
+            return Err(Error::Model(format!("invalid shape/dtype for {name}")));
+        }
+        if data.iter().any(|v| !v.is_finite()) {
+            return Err(Error::Model(format!("nonfinite {name}")));
+        }
+        Ok(Self { shape, data })
+    }
+}
 pub(crate) struct VectorKeys {
     keys: Vec<u64>,
     pub(crate) rows: Vec<u32>,
 }
 impl VectorKeys {
-    fn from_map(map: HashMap<u64, usize>) -> Self {
-        let mut pairs: Vec<_> = map.into_iter().collect();
-        pairs.sort_unstable();
-        Self {
-            keys: pairs.iter().map(|p| p.0).collect(),
-            rows: pairs.iter().map(|p| p.1 as u32).collect(),
+    fn new(keys: Vec<u64>, rows: Vec<u32>) -> Result<Self> {
+        if keys.len() != rows.len() {
+            return Err(Error::Model("vector keys and rows differ in length".into()));
         }
+        if keys.windows(2).any(|w| w[0] >= w[1]) {
+            return Err(Error::Model(
+                "vector keys must be strictly increasing".into(),
+            ));
+        }
+        Ok(Self { keys, rows })
+    }
+    fn from_map(map: HashMap<u64, usize>) -> Result<Self> {
+        let mut pairs = map
+            .into_iter()
+            .map(|(key, row)| {
+                u32::try_from(row)
+                    .map(|row| (key, row))
+                    .map_err(|_| Error::Model("vector row out of bounds".into()))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        pairs.sort_unstable();
+        Self::new(
+            pairs.iter().map(|p| p.0).collect(),
+            pairs.iter().map(|p| p.1).collect(),
+        )
     }
     fn get(&self, key: u64) -> Option<usize> {
         self.keys
@@ -100,21 +131,13 @@ impl Model {
             let data = parts
                 .remove(name)
                 .ok_or_else(|| Error::Model(format!("missing tensor {name}")))?;
-            if spec.dtype != Dtype::F32 || data.len() != spec.shape.iter().product::<usize>() {
+            if spec.dtype != Dtype::F32 {
                 return Err(Error::Model(format!("invalid shape/dtype for {name}")));
             }
-            if data.iter().any(|v| !v.is_finite()) {
-                return Err(Error::Model(format!("nonfinite {name}")));
-            }
-            tensors.insert(
-                name.clone(),
-                Tensor {
-                    shape: spec.shape.clone(),
-                    data,
-                },
-            );
+            let tensor = Tensor::admit(config.format_version, name, spec.shape.clone(), data)?;
+            tensors.insert(name.clone(), tensor);
         }
-        Self::assemble(config, tensors, VectorKeys { keys, rows })
+        Self::assemble(config, tensors, VectorKeys::new(keys, rows)?)
     }
     pub fn load_bytes(manifest: &[u8], bytes: Vec<u8>) -> Result<Self> {
         let mut config = Self::manifest(manifest)?;
@@ -136,8 +159,6 @@ impl Model {
             if spec.dtype != Dtype::F32
                 || t.dtype() != safetensors::Dtype::F32
                 || shape != t.shape()
-                || (shape.contains(&0)
-                    && !(config.format_version == 2 && name == "vectors" && shape == [0, 0]))
             {
                 return Err(Error::Model(format!("invalid shape/dtype for {name}")));
             }
@@ -146,14 +167,12 @@ impl Model {
                 .chunks_exact(4)
                 .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
                 .collect();
-            if data.iter().any(|v| !v.is_finite()) {
-                return Err(Error::Model(format!("nonfinite {name}")));
-            }
-            tensors.insert(name.clone(), Tensor { shape, data });
+            let tensor = Tensor::admit(config.format_version, name, shape, data)?;
+            tensors.insert(name.clone(), tensor);
         }
         drop(st);
         drop(bytes);
-        let vector_keys = VectorKeys::from_map(std::mem::take(&mut config.vector_keys));
+        let vector_keys = VectorKeys::from_map(std::mem::take(&mut config.vector_keys))?;
         Self::assemble(config, tensors, vector_keys)
     }
     fn assemble(
@@ -310,3 +329,5 @@ impl Model {
         }
     }
 }
+#[cfg(test)]
+mod tests;
