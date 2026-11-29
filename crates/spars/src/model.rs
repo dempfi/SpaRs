@@ -85,9 +85,8 @@ impl Model {
     }
     pub(crate) fn load_path(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let manifest = std::fs::read(path.join("manifest.json"))?;
-        let bytes = std::fs::read(path.join("weights.safetensors"))?;
-        Self::load_bytes(&manifest, bytes)
+        let config = Self::manifest(&std::fs::read(path.join("manifest.json"))?)?;
+        Self::load_weights(config, std::fs::read(path.join("weights.safetensors"))?)
     }
     fn manifest(manifest: &[u8]) -> Result<Manifest> {
         let config: Manifest = serde_json::from_slice(manifest)?;
@@ -125,7 +124,8 @@ impl Model {
         keys: Vec<u64>,
         rows: Vec<u32>,
     ) -> Result<Self> {
-        let config = Self::manifest(manifest)?;
+        let mut config = Self::manifest(manifest)?;
+        config.vector_keys = HashMap::new();
         let mut tensors = HashMap::new();
         for (name, spec) in &config.tensors {
             let data = parts
@@ -140,7 +140,9 @@ impl Model {
         Self::assemble(config, tensors, VectorKeys::new(keys, rows)?)
     }
     pub fn load_bytes(manifest: &[u8], bytes: Vec<u8>) -> Result<Self> {
-        let mut config = Self::manifest(manifest)?;
+        Self::load_weights(Self::manifest(manifest)?, bytes)
+    }
+    fn load_weights(mut config: Manifest, bytes: Vec<u8>) -> Result<Self> {
         if Sha256::digest(&bytes)
             .iter()
             .map(|byte| format!("{byte:02x}"))
@@ -176,11 +178,11 @@ impl Model {
         Self::assemble(config, tensors, vector_keys)
     }
     fn assemble(
-        config: Manifest,
+        mut config: Manifest,
         tensors: HashMap<String, Tensor>,
         vector_keys: VectorKeys,
     ) -> Result<Self> {
-        let tokenizer = Tokenizer::new(&config.tokenizer)?;
+        let tokenizer = Tokenizer::new(&mut config.tokenizer)?;
         let norms = config.norms.clone();
         let symbols = config.symbols.clone();
         let lexicon = crate::Lexicon::new(std::sync::Arc::clone(&config.lexical), tokenizer.url())?;
