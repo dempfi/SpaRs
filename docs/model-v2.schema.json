@@ -185,7 +185,7 @@
           "type": "string"
         },
         "token_match": {
-          "type": "null"
+          "type": ["string", "null"]
         },
         "rules": {
           "type": "object"

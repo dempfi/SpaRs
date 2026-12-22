@@ -6,6 +6,7 @@ pub(crate) struct Tokenizer {
     prefix: Regex,
     suffix: Regex,
     infix: Regex,
+    token_match: Option<Regex>,
     url: std::sync::Arc<Regex>,
     rules: HashMap<String, Vec<Exception>>,
     matcher_patterns: HashMap<String, Vec<Vec<String>>>,
@@ -39,9 +40,6 @@ impl Tokenizer {
         std::sync::Arc::clone(&self.url)
     }
     pub fn new(v: &mut TokenizerConfig) -> Result<Self> {
-        if v.token_match.is_some() {
-            return Err(crate::Error::Unsupported("token_match".into()));
-        }
         if v.faster_heuristics == Some(false) {
             return Err(crate::Error::Unsupported(
                 "tokenizer faster_heuristics must be true".into(),
@@ -55,6 +53,7 @@ impl Tokenizer {
             prefix,
             suffix,
             infix,
+            token_match: v.token_match.as_deref().map(Regex::new).transpose()?,
             matcher_patterns: HashMap::new(),
             url: std::sync::Arc::new(Regex::new(&v.url)?),
             rules,
@@ -110,6 +109,12 @@ impl Tokenizer {
         }
         Ok(tokenizer)
     }
+    fn keeps_whole(&self, text: &str) -> Result<bool> {
+        Ok(match &self.token_match {
+            Some(pattern) => pattern.find(text)?.is_some_and(|m| m.start() == 0),
+            None => false,
+        })
+    }
     fn split_whitespace(
         &self,
         text: &str,
@@ -144,6 +149,9 @@ impl Tokenizer {
         let mut suffixes = vec![];
         while start < end && !(with_special_cases && self.rules.contains_key(&s[start..end])) {
             let text = &s[start..end];
+            if self.keeps_whole(text)? {
+                break;
+            }
             let p = self.prefix.find(text)?.map_or(0, |m| m.end() - m.start());
             if p > 0 && with_special_cases && self.rules.contains_key(&text[p..]) {
                 out.push((offset + start, offset + start + p, None));
@@ -180,7 +188,7 @@ impl Tokenizer {
                     out.push((at, at + len, t.norm.clone()));
                     at += len;
                 }
-            } else if self.url.is_match(text)? {
+            } else if self.keeps_whole(text)? || self.url.is_match(text)? {
                 out.push((offset + start, offset + end, None))
             } else {
                 let mut at = 0;

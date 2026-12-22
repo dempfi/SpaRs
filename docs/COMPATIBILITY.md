@@ -9,7 +9,7 @@ The target is native loading and inference for all official spaCy pretrained pip
 | Language/Pipeline inference | Partial | Model::process, sequential pipe, declared component order and dependencies, stage controls, offline consumer; English sm/md/lg 3.8.0 only |
 | Doc/Token/Span | Partial | Owned text, immutable indexed access; offset newtypes; checked borrowed views and native snapshots; children, ancestors, subtree and sentence access (98 documents / 5,568 reference tokens); no extensions |
 | Vocabulary/StringStore/Lexeme | Partial | Hashing, norm/shape/features and vector map; read-only lexical flags and pinned Unicode data; no mutable vocab/string store; `like_url` differs from spaCy for text ending in a newline, because Python's `$` matches before a final newline (tokenizer output is unaffected) |
-| English tokenizer | Partial | 4,057 tokenizer/feature cases and 52,236 regex-span checks; English configuration only |
+| English tokenizer | Partial | 4,057 tokenizer/feature cases and 52,236 regex-span checks; an exported `token_match` keeps matching text whole, as in spaCy; reference checks cover the English configuration only |
 | MultiHashEmbed.v2 | Implemented | Six/four features, source-derived Murmur hashing, optional static projection |
 | MaxoutWindowEncoder.v2 | Implemented | Normalized maxout, evolving padded residual context |
 | Tagger.v2 | Implemented | Source-derived unnormalized linear label selection |
