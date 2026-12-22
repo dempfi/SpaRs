@@ -11,12 +11,21 @@ use std::ops::RangeInclusive;
 mod tests;
 fn subtree_spans(heads: &[usize]) -> Vec<RangeInclusive<usize>> {
     let mut spans: Vec<_> = (0..heads.len()).map(|i| i..=i).collect();
-    for i in 0..heads.len() {
-        let mut head = i;
-        while heads[head] != head {
-            head = heads[head];
-            let span = &mut spans[head];
-            *span = *span.start().min(&i)..=*span.end().max(&i);
+    let mut children = vec![0_usize; heads.len()];
+    for (_, &head) in heads.iter().enumerate().filter(|(i, head)| i != *head) {
+        children[head] += 1;
+    }
+    let mut leaves: Vec<_> = (0..heads.len()).filter(|&i| children[i] == 0).collect();
+    while let Some(i) = leaves.pop() {
+        let head = heads[i];
+        if head == i {
+            continue;
+        }
+        spans[head] =
+            *spans[head].start().min(spans[i].start())..=*spans[head].end().max(spans[i].end());
+        children[head] -= 1;
+        if children[head] == 0 {
+            leaves.push(head);
         }
     }
     spans

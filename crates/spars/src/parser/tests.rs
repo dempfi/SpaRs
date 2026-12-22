@@ -30,6 +30,43 @@ fn reattached(arcs: &[(usize, &str)]) -> Vec<(usize, String)> {
         .collect()
 }
 
+fn ancestors(heads: &[usize], word: usize) -> Vec<usize> {
+    std::iter::successors(Some(word), |&i| (heads[i] != i).then_some(heads[i]))
+        .take(heads.len() + 1)
+        .collect()
+}
+
+#[test]
+fn a_span_covers_a_word_and_all_its_descendants_in_every_small_tree() {
+    for n in 1_usize..=5 {
+        for assignment in 0..n.pow(n as u32) {
+            let heads: Vec<_> = (0..n).map(|i| assignment / n.pow(i as u32) % n).collect();
+            let ancestors: Vec<_> = (0..n).map(|i| ancestors(&heads, i)).collect();
+            if ancestors.iter().any(|path| path.len() > n) {
+                continue;
+            }
+            let expected: Vec<_> = (0..n)
+                .map(|head| {
+                    let below = || (0..n).filter(|&i| ancestors[i].contains(&head));
+                    below().min().unwrap()..=below().max().unwrap()
+                })
+                .collect();
+            assert_eq!(subtree_spans(&heads), expected, "heads: {heads:?}");
+        }
+    }
+}
+
+#[test]
+fn a_long_chain_beside_a_decorated_arc_is_walked_once() {
+    let n = 1_000_000;
+    let chain = (3..n).map(|i| (i - 1, "mo"));
+    let arcs: Vec<_> = [(0, "ROOT"), (0, "oa||oc"), (0, "oc")]
+        .into_iter()
+        .chain(chain)
+        .collect();
+    assert_eq!(reattached(&arcs)[1], (2, "oa".into()));
+}
+
 #[test]
 fn a_decorated_arc_moves_to_the_nearest_descendant_with_its_label() {
     let arcs = reattached(&[(0, "ROOT"), (0, "oa||oc"), (0, "mo"), (0, "oc")]);
