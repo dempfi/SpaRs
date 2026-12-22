@@ -1,6 +1,6 @@
 use serde_json::{json, Value};
 use spars::Model;
-use std::{fs, path::PathBuf};
+use std::{collections::HashMap, fs, path::PathBuf};
 
 struct Export(PathBuf);
 impl Export {
@@ -59,6 +59,132 @@ fn manifest() -> Value {
         "lemmatizer": "en-rule-v1"
     });
     value
+}
+
+const OFFICIAL: &str = "../../assets/en_core_web_md-3.8.0";
+const TEXTS: [&str; 4] = [
+    "",
+    "Alice visited London.",
+    "Wait—didn't we meet yesterday?",
+    "  I'm (re-)reading e-mails at 3:30p.m.\n\tdon't  you?  ",
+];
+
+fn official_manifest() -> Value {
+    serde_json::from_slice(&fs::read(format!("{OFFICIAL}/manifest.json")).unwrap()).unwrap()
+}
+
+fn weights() -> Vec<u8> {
+    fs::read(format!("{OFFICIAL}/weights.safetensors")).unwrap()
+}
+
+type Tensors = HashMap<String, Vec<f32>>;
+
+fn parts(manifest: &mut Value) -> (Tensors, Vec<(u64, usize)>) {
+    let bytes = weights();
+    let st = safetensors::SafeTensors::deserialize(&bytes).unwrap();
+    let tensors = st
+        .tensors()
+        .into_iter()
+        .map(|(name, view)| {
+            let data = view
+                .data()
+                .chunks_exact(4)
+                .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+                .collect();
+            (name, data)
+        })
+        .collect();
+    let mut vector_rows: Vec<(u64, usize)> = manifest
+        .as_object_mut()
+        .unwrap()
+        .remove("vector_keys")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(key, row)| (key.parse().unwrap(), row.as_u64().unwrap() as usize))
+        .collect();
+    vector_rows.sort_unstable();
+    (tensors, vector_rows)
+}
+
+fn assert_same_output(nlp: &Model, baseline: &Model) {
+    for text in TEXTS {
+        assert_eq!(nlp.process(text).unwrap(), baseline.process(text).unwrap());
+    }
+    for word in ["London", "apple", "zzzqx"] {
+        assert_eq!(nlp.vector(word), baseline.vector(word), "{word}");
+    }
+}
+
+#[test]
+#[ignore = "requires official export; mandatory acceptance test"]
+fn bytes_and_parts_load_the_same_model_as_the_path() {
+    let baseline = Model::load(OFFICIAL).unwrap();
+    let manifest = official_manifest();
+    let raw = serde_json::to_vec(&manifest).unwrap();
+    assert_same_output(&Model::load_bytes(&raw, weights()).unwrap(), &baseline);
+    let mut stripped = manifest.clone();
+    let (tensors, vector_rows) = parts(&mut stripped);
+    let stripped = serde_json::to_vec(&stripped).unwrap();
+    assert_same_output(
+        &Model::load_parts(&stripped, tensors, vector_rows).unwrap(),
+        &baseline,
+    );
+}
+
+#[test]
+#[ignore = "requires official export; mandatory acceptance test"]
+fn a_tokenizer_cache_tokenizes_like_the_model_it_came_from() {
+    let baseline = Model::load(OFFICIAL).unwrap();
+    let mut manifest = official_manifest();
+    let cache = baseline.tokenizer_cache().unwrap();
+    manifest["tokenizer"]["cache"] = serde_json::from_str(&cache).unwrap();
+    let raw = serde_json::to_vec(&manifest).unwrap();
+    let nlp = Model::load_bytes(&raw, weights()).unwrap();
+    for text in TEXTS {
+        assert_eq!(
+            nlp.tokenize(text).unwrap(),
+            baseline.tokenize(text).unwrap()
+        );
+    }
+    assert_eq!(nlp.tokenizer_cache().unwrap(), cache);
+    manifest["tokenizer"]["infix"] = json!("-");
+    let changed = serde_json::to_vec(&manifest).unwrap();
+    assert!(Model::load_bytes(&changed, weights())
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("tokenizer cache"));
+}
+
+#[test]
+#[ignore = "requires official export; mandatory acceptance test"]
+fn malformed_in_memory_inputs_are_rejected() {
+    let mut corrupt = weights();
+    let last = corrupt.len() - 1;
+    corrupt[last] ^= 1;
+    let raw = serde_json::to_vec(&official_manifest()).unwrap();
+    assert!(Model::load_bytes(&raw, corrupt)
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("checksum"));
+
+    let mut stripped = official_manifest();
+    let (tensors, vector_rows) = parts(&mut stripped);
+    let stripped = serde_json::to_vec(&stripped).unwrap();
+    assert!(Model::load_bytes(&stripped, weights()).is_err());
+    assert!(Model::load_parts(&stripped, tensors.clone(), []).is_err());
+    let mut unsorted = vector_rows.clone();
+    unsorted.swap(0, 1);
+    assert!(Model::load_parts(&stripped, tensors.clone(), unsorted).is_err());
+    let mut beyond = vector_rows.clone();
+    beyond[0].1 = tensors["vectors"].len();
+    assert!(Model::load_parts(&stripped, tensors.clone(), beyond).is_err());
+    let mut missing = tensors;
+    missing.remove("vectors");
+    assert!(Model::load_parts(&stripped, missing, vector_rows).is_err());
 }
 
 #[test]

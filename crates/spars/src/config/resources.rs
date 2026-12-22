@@ -1,4 +1,4 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 #[derive(Deserialize)]
 pub(crate) struct TokenizerConfig {
@@ -11,6 +11,14 @@ pub(crate) struct TokenizerConfig {
     pub faster_heuristics: Option<bool>,
     pub regex_dialect: String,
     pub rules: HashMap<String, Vec<Exception>>,
+    #[serde(default)]
+    pub cache: Option<TokenizerCache>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TokenizerCache {
+    pub source_sha256: String,
+    pub patterns: HashMap<String, Vec<Vec<String>>>,
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]

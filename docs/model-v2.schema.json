@@ -26,7 +26,6 @@
     "ner",
     "attribute_rules",
     "lemmas",
-    "vector_keys",
     "capabilities"
   ],
   "properties": {
@@ -193,6 +192,9 @@
         },
         "python_patterns": {
           "type": "object"
+        },
+        "cache": {
+          "$ref": "#/$defs/tokenizer_cache"
         }
       }
     },
@@ -275,6 +277,7 @@
       ]
     },
     "vector_keys": {
+      "description": "Required when loading a directory or its file contents of a model with static vectors. Model::load_parts takes the pairs as an argument and ignores this field.",
       "type": "object",
       "additionalProperties": {
         "type": "integer",
@@ -322,6 +325,33 @@
     "digest": {
       "type": "string",
       "pattern": "^[a-f0-9]{64}$"
+    },
+    "tokenizer_cache": {
+      "description": "Opaque value returned by Model::tokenizer_cache.",
+      "type": "object",
+      "required": [
+        "source_sha256",
+        "patterns"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "source_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "patterns": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
     },
     "encoder": {
       "type": "object",
