@@ -12,7 +12,7 @@ Both encoder `static` fields may be null. Without a projection, the embedding co
 
 The manifest is a JSON file that describes the model. Tensors are numbered arrays containing its learned weights. This format lets a Rust application load the exported model without Python.
 
-A model directory contains `manifest.json`, `weights.safetensors`, model LICENSE, LICENSES_SOURCES, upstream source/license notices and source-lock.json. All numeric parameters and static vectors are F32, row-major, in SafeTensors. The manifest's SHA256 authenticates the weights against that manifest (it is not a digital signature for an untrusted manifest). Acquisition separately pins the official wheel SHA256.
+A model directory contains `manifest.json`, `weights.safetensors`, model LICENSE, LICENSES_SOURCES, upstream source/license notices and source-lock.json. All numeric parameters and static vectors are F32, row-major, in SafeTensors. The manifest's SHA256 authenticates the weights against that manifest (it is not a digital signature for an untrusted manifest). Loading a directory or passing the file contents to `Model::load_bytes` verifies it. `Model::load_parts` takes tensors that are already decoded, so it has no file to hash and does not verify it. Acquisition separately pins the official wheel SHA256.
 
 Required top-level fields:
 
@@ -26,7 +26,11 @@ Required top-level fields:
 - parser/ner: ordered action names, reduction/lower/upper tensor references; NER additionally contains its independent tok2vec. Format v1 specifies greedy maxout transition inference with no unseen-class mask.
 - attribute_rules: ordered patterns/attributes/index; only the pinned model's finite TAG/DEP/LOWER/IS_SPACE predicates with equality/IN/NOT_IN/REGEX are accepted. An assigned `POS` must be a spaCy universal POS tag or empty, because spaCy cannot store any other value.
 - lemmas: lemma_index, lemma_exc, lemma_rules per POS.
-- vector_keys: lexical hash to row; vectors tensor provides row width/count.
+- vector_keys: lexical hash to row; vectors tensor provides row width/count. Exports always contain it. A manifest given to `Model::load_parts` can leave it out, because that function takes the same pairs as an argument and does not read the field. Every loader rejects a model whose vectors tensor has rows but which has no keys.
+
+Optional field:
+
+- tokenizer.cache: the JSON returned by `Model::tokenizer_cache()`. It holds the token sequences of the special-case rules, so that loading does not compute them, and `source_sha256`, a digest of the prefix, suffix, infix, url and token_match expressions and the rule strings they were computed from. Loading fails when the digest does not match the manifest's tokenizer. Exports do not contain this field. Its contents can change between releases, and the digest changes with them, so a cache from an incompatible release is rejected rather than misread. Load the model without the field to compute a new one.
 
 The loader reads a literal positive unsigned 32-bit `batch_size` from the preserved config's `[nlp]` section. `Model::default_batch_size()` exposes this processing metadata; the Node binding uses it as the initial batch size. The supported official releases declare 256. An absent config or absent field uses the spaCy `Language` constructor default of 1,000. Duplicate `[nlp]` sections or `batch_size` fields, zero, malformed values, and interpolation in `batch_size` fail loading. This narrow reader does not implement spaCy's complete Confection configuration system or infer new runtime capabilities from config text. Existing model exports require no format change.
 

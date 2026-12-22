@@ -1,6 +1,5 @@
 use crate::config::{Dtype, Manifest, TensorRef};
 use crate::{tokenizer::Tokenizer, Error, Result};
-use sha2::{Digest, Sha256};
 use std::{collections::HashMap, path::Path};
 #[derive(Debug)]
 pub(crate) struct Tensor {
@@ -25,31 +24,27 @@ pub(crate) struct VectorKeys {
     pub(crate) rows: Vec<u32>,
 }
 impl VectorKeys {
-    fn new(keys: Vec<u64>, rows: Vec<u32>) -> Result<Self> {
-        if keys.len() != rows.len() {
-            return Err(Error::Model("vector keys and rows differ in length".into()));
-        }
-        if keys.windows(2).any(|w| w[0] >= w[1]) {
-            return Err(Error::Model(
-                "vector keys must be strictly increasing".into(),
-            ));
+    fn new(sorted: impl IntoIterator<Item = (u64, usize)>) -> Result<Self> {
+        let sorted = sorted.into_iter();
+        let mut keys = Vec::with_capacity(sorted.size_hint().0);
+        let mut rows = Vec::with_capacity(sorted.size_hint().0);
+        for (key, row) in sorted {
+            if keys.last().is_some_and(|last| *last >= key) {
+                return Err(Error::Model(
+                    "vector keys must be strictly increasing".into(),
+                ));
+            }
+            let row =
+                u32::try_from(row).map_err(|_| Error::Model("vector row out of bounds".into()))?;
+            keys.push(key);
+            rows.push(row);
         }
         Ok(Self { keys, rows })
     }
     fn from_map(map: HashMap<u64, usize>) -> Result<Self> {
-        let mut pairs = map
-            .into_iter()
-            .map(|(key, row)| {
-                u32::try_from(row)
-                    .map(|row| (key, row))
-                    .map_err(|_| Error::Model("vector row out of bounds".into()))
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let mut pairs: Vec<_> = map.into_iter().collect();
         pairs.sort_unstable();
-        Self::new(
-            pairs.iter().map(|p| p.0).collect(),
-            pairs.iter().map(|p| p.1).collect(),
-        )
+        Self::new(pairs)
     }
     fn get(&self, key: u64) -> Option<usize> {
         self.keys
@@ -118,12 +113,28 @@ impl Model {
         crate::validation::resources(&config)?;
         Ok(config)
     }
+    /// Load a model from its manifest and tensors that are already decoded.
+    ///
+    /// Use this on a host that cannot hold the weights file and its decoded tensors at the same
+    /// time. Otherwise prefer [`load_bytes`](Self::load_bytes): this function does **not** verify
+    /// the weights checksum, because there is no file to hash, so the caller must make sure that
+    /// the tensors belong to the manifest.
+    ///
+    /// `tensors` maps each name in the manifest's `tensors` to its values in row-major order; other
+    /// names are ignored. `vector_rows` pairs the hash of each word that has a vector with its row
+    /// in the `vectors` tensor, in strictly increasing hash order. It is empty for a model without
+    /// static vectors. The manifest's own `vector_keys` are ignored and can be left out.
+    ///
+    /// Returns [`Error::Model`] for a missing tensor, one whose length does not match its shape or
+    /// that holds a non-finite value, hashes that are repeated or out of order, a row past the end
+    /// of `vectors`, or no rows for a model that has static vectors. The manifest is checked as in
+    /// [`load`](Self::load).
     pub fn load_parts(
         manifest: &[u8],
-        mut parts: HashMap<String, Vec<f32>>,
-        keys: Vec<u64>,
-        rows: Vec<u32>,
+        tensors: HashMap<String, Vec<f32>>,
+        vector_rows: impl IntoIterator<Item = (u64, usize)>,
     ) -> Result<Self> {
+        let mut parts = tensors;
         let mut config = Self::manifest(manifest)?;
         config.vector_keys = HashMap::new();
         let mut tensors = HashMap::new();
@@ -137,18 +148,18 @@ impl Model {
             let tensor = Tensor::admit(config.format_version, name, spec.shape.clone(), data)?;
             tensors.insert(name.clone(), tensor);
         }
-        Self::assemble(config, tensors, VectorKeys::new(keys, rows)?)
+        Self::assemble(config, tensors, VectorKeys::new(vector_rows)?)
     }
-    pub fn load_bytes(manifest: &[u8], bytes: Vec<u8>) -> Result<Self> {
-        Self::load_weights(Self::manifest(manifest)?, bytes)
+    /// Load a model from the contents of its `manifest.json` and `weights.safetensors`.
+    ///
+    /// The result is the same as [`load`](Self::load) on a directory with these files. Unlike
+    /// [`load_parts`](Self::load_parts), this verifies the weights against the manifest's checksum
+    /// and returns [`Error::Model`] when they do not match.
+    pub fn load_bytes(manifest: &[u8], weights: Vec<u8>) -> Result<Self> {
+        Self::load_weights(Self::manifest(manifest)?, weights)
     }
     fn load_weights(mut config: Manifest, bytes: Vec<u8>) -> Result<Self> {
-        if Sha256::digest(&bytes)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>()
-            != config.weights_sha256
-        {
+        if crate::hash::sha256([&bytes]) != config.weights_sha256 {
             return Err(Error::Model("weights checksum mismatch".into()));
         }
         let st = safetensors::SafeTensors::deserialize(&bytes)
@@ -217,8 +228,16 @@ impl Model {
             .cloned()
             .unwrap_or_else(|| self.lower(s))
     }
-    pub fn tokenizer_matcher_patterns(&self) -> &HashMap<String, Vec<Vec<String>>> {
-        &self.tokenizer.matcher_patterns
+    /// JSON that makes later loads of this model faster when stored in its manifest as
+    /// `tokenizer.cache`.
+    ///
+    /// It holds the token sequences of the tokenizer's special cases, which are otherwise computed
+    /// on every load. Tokenization is the same with and without it. Treat it as opaque: its contents
+    /// can change between releases. Loading returns [`Error::Model`] when the manifest's tokenizer
+    /// settings are not the ones the cache was built from.
+    pub fn tokenizer_cache(&self) -> Result<String> {
+        let cache = self.tokenizer.cache(&self.config.tokenizer);
+        Ok(serde_json::to_value(cache)?.to_string())
     }
     pub fn vector(&self, word: &str) -> Option<&[f32]> {
         let row = self.vector_keys.get(self.string_id(word))?;

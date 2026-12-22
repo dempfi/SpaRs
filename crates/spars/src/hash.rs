@@ -1,3 +1,4 @@
+use sha2::{Digest, Sha256};
 // MurmurHash2 64A (spaCy strings) and Thinc's uint64 MurmurHash3 specialization.
 pub fn hash(s: &str) -> u64 {
     let m = 0xc6a4a7935bd1e995u64;
@@ -22,6 +23,15 @@ pub fn hash(s: &str) -> u64 {
     h = h.wrapping_mul(m);
     h ^= h >> 47;
     h
+}
+pub fn sha256(parts: impl IntoIterator<Item = impl AsRef<[u8]>>) -> String {
+    let mut digest = Sha256::new();
+    parts.into_iter().for_each(|part| digest.update(part));
+    digest
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 pub fn keys(value: u64, seed: u64) -> [u32; 4] {
     fn mix(mut h: u64) -> u64 {

@@ -1,11 +1,10 @@
 use super::*;
 
 #[test]
-fn vector_keys_reject_mismatched_or_unsorted_arrays() {
-    assert!(VectorKeys::new(vec![1, 2], vec![0]).is_err());
-    assert!(VectorKeys::new(vec![2, 1], vec![0, 1]).is_err());
-    assert!(VectorKeys::new(vec![1, 1], vec![0, 1]).is_err());
-    let keys = VectorKeys::new(vec![3, 7, 9], vec![2, 0, 1]).unwrap();
+fn vector_keys_reject_unsorted_or_repeated_keys() {
+    assert!(VectorKeys::new([(2, 0), (1, 1)]).is_err());
+    assert!(VectorKeys::new([(1, 0), (1, 1)]).is_err());
+    let keys = VectorKeys::new([(3, 2), (7, 0), (9, 1)]).unwrap();
     assert_eq!(
         [3, 7, 9, 5].map(|key| keys.get(key)),
         [Some(2), Some(0), Some(1), None]
