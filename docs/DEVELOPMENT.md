@@ -326,31 +326,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `Model::load_bytes` builds a model from the contents of its two files, for a program that has no filesystem or that receives the files from a download or an embedded asset. It checks the weights against the checksum in the manifest, like `Model::load` does for a directory.
 
-A large part of loading is working out how the tokenizer splits its special cases. `Model::tokenizer_cache` returns that work as JSON. Store it in the manifest as `tokenizer.cache`, and later loads skip it. Tokenization stays the same. Treat the value as opaque, because its contents can change between releases. It records the tokenizer settings it was built from, and loading fails when they are not the ones in the manifest, so build a new cache whenever the model or its tokenizer settings change.
-
 ```rust
-use spars::Model;
+use spars::{Model, TokenIndex};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Get the contents of the two model files. Here they come from a folder, but
     // they can come from anywhere, such as a download.
     let manifest = std::fs::read("assets/en_core_web_md-3.8.0/manifest.json")?;
     let weights = std::fs::read("assets/en_core_web_md-3.8.0/weights.safetensors")?;
-    let nlp = Model::load_bytes(&manifest, weights.clone())?;
 
-    // Add the tokenizer cache to the manifest. Do this once and keep the result,
-    // so that every later load is faster.
-    let mut manifest: serde_json::Value = serde_json::from_slice(&manifest)?;
-    manifest["tokenizer"]["cache"] = serde_json::from_str(&nlp.tokenizer_cache()?)?;
-    let manifest = serde_json::to_vec(&manifest)?;
+    // Build the model from the contents. This fails if the weights are damaged or
+    // belong to another manifest.
+    let nlp = Model::load_bytes(&manifest, weights)?;
 
-    // The model loaded with the cache splits text exactly like the first one.
-    let cached = Model::load_bytes(&manifest, weights)?;
-    let text = "I'm sure she won't.";
-    assert_eq!(cached.tokenize(text)?, nlp.tokenize(text)?);
+    // The model works like one loaded from a folder.
+    let doc = nlp.process("Alice visits London.")?;
+    assert_eq!(doc.token(TokenIndex(2))?.text(), "London");
     Ok(())
 }
 ```
+
+A large part of loading is working out how the tokenizer splits its special cases. `Model::tokenizer_cache` returns that work as JSON. Store it in the manifest as the `cache` field of `tokenizer`, and later loads skip it. Tokenization stays the same. Treat the value as opaque, because its contents can change between releases. It records the tokenizer settings it was built from, and loading fails when they are not the ones in the manifest, so build a new cache whenever the model or its tokenizer settings change.
 
 `Model::load_parts` is for a host with too little memory to hold the weights file and the decoded tensors at the same time, such as a WebAssembly worker. The host decodes the tensors itself, for example one at a time while the file downloads, and passes them by name with the vector keys. The keys are pairs of a word's hash and its row in the `vectors` tensor, ordered by increasing hash; they replace the manifest's `vector_keys`, which can then be left out. This function does **not** check the weights checksum, because there is no file to check, so the host must make sure that the tensors belong to the manifest.
 
