@@ -6,6 +6,66 @@ use crate::{
     neural::{Matrix, Scorer},
     Doc, Error, Model, Result, Span, TokenIndex,
 };
+use std::ops::RangeInclusive;
+#[cfg(test)]
+mod tests;
+fn subtree_spans(heads: &[usize]) -> Vec<RangeInclusive<usize>> {
+    let mut spans: Vec<_> = (0..heads.len()).map(|i| i..=i).collect();
+    for i in 0..heads.len() {
+        let mut head = i;
+        while heads[head] != head {
+            head = heads[head];
+            let span = &mut spans[head];
+            *span = *span.start().min(&i)..=*span.end().max(&i);
+        }
+    }
+    spans
+}
+fn deprojectivize(d: &mut Doc) -> Result<()> {
+    let n = d.tokens.len();
+    let decorated = |dep: &Option<String>| dep.as_ref().is_some_and(|dep| dep.contains("||"));
+    if !d.tokens.iter().any(|token| decorated(&token.dep)) {
+        return Ok(());
+    }
+    let heads: Vec<_> = d.tokens.iter().map(|token| token.head.unwrap().0).collect();
+    let spans_before_moves = subtree_spans(&heads);
+    for i in 0..n {
+        if let Some((dep, label)) = d.tokens[i].dep.clone().unwrap().split_once("||") {
+            let old = d.tokens[i].head.unwrap().0;
+            let mut queue = std::collections::VecDeque::from([old]);
+            let mut visited = vec![false; n];
+            let mut found = None;
+            while let Some(h) = queue.pop_front() {
+                if visited[h] {
+                    continue;
+                }
+                visited[h] = true;
+                for j in spans_before_moves[h].clone() {
+                    if j != h
+                        && j != i
+                        && d.tokens[j].head == Some(TokenIndex(h))
+                        && !d
+                            .token_text(TokenIndex(j))?
+                            .chars()
+                            .all(crate::tokenizer::is_space)
+                    {
+                        if d.tokens[j].dep.as_deref() == Some(label) {
+                            found = Some(j);
+                            break;
+                        }
+                        queue.push_back(j)
+                    }
+                }
+                if found.is_some() {
+                    break;
+                }
+            }
+            d.tokens[i].head = Some(TokenIndex(found.unwrap_or(old)));
+            d.tokens[i].dep = Some(dep.into());
+        }
+    }
+    Ok(())
+}
 impl Model {
     pub(crate) fn parse(&self, d: &mut Doc, x: &Matrix) -> Result<()> {
         self.parse_traced(d, x, None)
@@ -149,42 +209,7 @@ impl Model {
             d.tokens[i].head = Some(TokenIndex(heads[i].unwrap_or(i)));
             d.tokens[i].dep = Some(deps[i].clone());
         }
-        // Pseudo-projective HEAD decoding, breadth first with ordered children.
-        for i in 0..n {
-            if let Some((dep, label)) = d.tokens[i].dep.clone().unwrap().split_once("||") {
-                let old = d.tokens[i].head.unwrap().0;
-                let mut queue = std::collections::VecDeque::from([old]);
-                let mut visited = vec![false; n];
-                let mut found = None;
-                while let Some(h) = queue.pop_front() {
-                    if visited[h] {
-                        continue;
-                    }
-                    visited[h] = true;
-                    for j in 0..n {
-                        if j != h
-                            && j != i
-                            && d.tokens[j].head == Some(TokenIndex(h))
-                            && !d
-                                .token_text(TokenIndex(j))?
-                                .chars()
-                                .all(crate::tokenizer::is_space)
-                        {
-                            if d.tokens[j].dep.as_deref() == Some(label) {
-                                found = Some(j);
-                                break;
-                            }
-                            queue.push_back(j)
-                        }
-                    }
-                    if found.is_some() {
-                        break;
-                    }
-                }
-                d.tokens[i].head = Some(TokenIndex(found.unwrap_or(old)));
-                d.tokens[i].dep = Some(dep.into());
-            }
-        }
+        deprojectivize(d)?;
         let left_edges = left_edges(d);
         let mut sentence_starts = vec![];
         for (i, &left) in left_edges.iter().enumerate() {

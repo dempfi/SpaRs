@@ -35,6 +35,7 @@ pub use entity_ruler::*;
 mod span_ruler;
 pub use span_ruler::*;
 mod hash;
+pub use hash::hash as string_hash;
 mod lexical;
 pub use lexical::Lexeme;
 mod lexicon;
